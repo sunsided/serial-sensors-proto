@@ -1,9 +1,9 @@
 use crate::SensorId;
-use bincode::{Decode, Encode};
+use serde::{Deserialize, Serialize};
 
 /// Value interpretation information for linear value readings with uniform behavior
 /// across all axes.
-#[derive(Encode, Decode, Default, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Serialize, Deserialize, Default, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[allow(clippy::module_name_repetitions)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(C)]
@@ -13,15 +13,18 @@ pub struct LinearRanges {
     /// Number of bits per axis.
     ///
     /// A value could be represented using 16 bits, but only have 12 bit range.
+    #[serde(with = "crate::wire")]
     pub resolution_bits: u16,
     /// The type of scale operation. Currently, it always implies a division.
     pub scale_op: u8,
     /// The amount by which to scale the value.
+    #[serde(with = "crate::wire")]
     pub scale: i32,
     /// The number of decimal points in `meas_range_max` and `meas_range_min`, used
     /// to express fractional numbers. Used to scale the values by 10^`range_decimals`.
     pub scale_decimals: u8,
     /// The amount by which to offset the value.
+    #[serde(with = "crate::wire")]
     pub offset: i32,
     /// The number of decimal points for the `offset`.
     pub offset_decimals: u8,
@@ -47,7 +50,6 @@ impl LinearRanges {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::serializer::SERIALIZATION_CONFIG;
 
     #[test]
     #[cfg(feature = "std")]
@@ -105,15 +107,16 @@ mod tests {
         let mut buffer = [0_u8; 1024];
 
         // Serialize the data
-        let num_serialized =
-            bincode::encode_into_slice(mag_data, &mut buffer, SERIALIZATION_CONFIG)
-                .expect("Failed to serialize");
+        let num_serialized = postcard::to_slice(&mag_data, &mut buffer)
+            .map(|bytes| bytes.len())
+            .expect("Failed to serialize");
 
         // Ensure the serialized length is correct
         assert_eq!(num_serialized, 17);
 
         // Deserialize the data
-        let result = bincode::decode_from_slice(&buffer, SERIALIZATION_CONFIG)
+        let result = postcard::take_from_bytes(&buffer)
+            .map(|(value, rest)| (value, buffer.len() - rest.len()))
             .expect("Failed to deserialize");
         let deserialized: LinearRanges = result.0;
         let count = result.1;

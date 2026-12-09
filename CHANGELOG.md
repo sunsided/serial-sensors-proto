@@ -3,6 +3,29 @@
 All notable changes to this project will be documented in this file.
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+[#12]: https://github.com/sunsided/serial-sensors-proto/issues/12
+
+### Added
+
+- Added the `DistanceU16` sensor type (ID `0x47`, 1×`u16`) for time-of-flight and other ranging
+  sensors, in millimeters. `u16::MAX` marks "no reading". ([#12])
+
+### Changed
+
+- Serialization now uses `postcard` and `serde` instead of `bincode`, which is no longer maintained.
+  The wire format is unchanged: all numbers stay fixed-width little-endian.
+- `SerializationError::BincodeError` and `DeserializationError::BincodeError` are now
+  `SerializationError::Encoding` and `DeserializationError::Decoding`, wrapping `postcard::Error`.
+- The data types implement `serde::Serialize` and `serde::Deserialize` instead of the `bincode` traits.
+- `ProtocolVersion` now requires `Serialize + DeserializeOwned`, and `DataFrame` requires
+  `DeserializeOwned`, instead of the `bincode` `Encode` / `Decode` traits.
+- The generic data types (`ScalarData<T>`, `Vector2Data<T>`, …) serialize when `T: FixedLe`,
+  a new exported trait implemented for all primitive integer and floating-point types.
+- The `defmt` feature now uses `defmt` 1.x.
+- The MSRV is now Rust 1.88.
+
 ## [0.4.0] - 2024-07-05
 
 [0.4.0]: https://github.com/sunsided/serial-sensors-proto/releases/tag/v0.4.0

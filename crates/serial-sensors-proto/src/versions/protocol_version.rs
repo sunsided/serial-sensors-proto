@@ -33,27 +33,19 @@ macro_rules! impl_version {
             const VERSION: usize = $version;
         }
 
-        #[allow(unused_qualifications)]
-        impl bincode::Encode for $type {
-            fn encode<__E: bincode::enc::Encoder>(
-                &self,
-                encoder: &mut __E,
-            ) -> core::result::Result<(), bincode::error::EncodeError> {
-                bincode::Encode::encode(&{ ($version) as u8 }, encoder)?;
-                Ok(())
+        impl serde::Serialize for $type {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serde::Serialize::serialize(&($version as u8), serializer)
             }
         }
 
-        #[allow(unused_qualifications)]
-        impl bincode::Decode for Version1 {
-            fn decode<__D: bincode::de::Decoder>(
-                decoder: &mut __D,
-            ) -> Result<Self, bincode::error::DecodeError> {
-                let v: u8 = bincode::Decode::decode(decoder)?;
-                if v != $version {
-                    Err(bincode::error::DecodeError::Other("invalid version"))
-                } else {
+        impl<'de> serde::Deserialize<'de> for $type {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let version: u8 = serde::Deserialize::deserialize(deserializer)?;
+                if version == $version {
                     Ok(Self)
+                } else {
+                    Err(serde::de::Error::custom("invalid version"))
                 }
             }
         }

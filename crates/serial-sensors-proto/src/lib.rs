@@ -5,8 +5,8 @@
 //! The approach is threefold:
 //!
 //! - The protocol is a little bit extensible in sensor and data types and supports 1-, 3- and 4-dimensional readings.
-//! - Data packets are serialized using [bincode](https://crates.io/crates/bincode) first, then byte-stuffed
-//!   using [corncobs](https://crates.io/crates/corncobs) (i.e. using Consistent Overhead Byte Stuffing, COBS).
+//! - Data packets are serialized using [postcard](https://crates.io/crates/postcard) first, with all
+//!   numbers as fixed-width little-endian fields, then byte-stuffed using [corncobs](https://crates.io/crates/corncobs) (i.e. using Consistent Overhead Byte Stuffing, COBS).
 //!
 //! ## Crate features
 //! * `unsafe` - Enables representation of fundamental data types as slices.
@@ -29,11 +29,9 @@
     unused_qualifications
 )]
 
-use bincode::de::{BorrowDecoder, Decoder};
-use bincode::enc::Encoder;
-use bincode::error::{DecodeError, EncodeError};
-use bincode::{BorrowDecode, Decode, Encode};
 use core::fmt::Formatter;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serial_sensors_proto_derive::SerialSensors;
 
 mod data_types;
@@ -41,13 +39,15 @@ mod sensor_id;
 mod serializer;
 pub mod types;
 pub mod versions;
+mod wire;
 
 pub use data_types::*;
 pub use sensor_id::*;
 pub use serializer::*;
+pub use wire::FixedLe;
 
 /// A protocol version.
-pub trait ProtocolVersion: Default + Encode {
+pub trait ProtocolVersion: Default + Serialize + DeserializeOwned {
     /// The protocol version
     const VERSION: usize;
 
@@ -58,8 +58,10 @@ pub trait ProtocolVersion: Default + Encode {
 }
 
 /// A versioned data frame.
-#[derive(Encode, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+// The trait bounds already require `DeserializeOwned`; serde's inferred bounds would be ambiguous.
+#[serde(bound(serialize = "D: Serialize", deserialize = ""))]
 pub struct VersionedDataFrame<V, D>
 where
     V: ProtocolVersion,
@@ -99,6 +101,13 @@ pub enum SensorData {
     /// A sensor that measures heading, i.e. degrees towards magnetic north (0..360).
     #[sensor(id = 0x46, data = ValueType::UInt8, components = 1)]
     HeadingI16(types::HeadingI16),
+
+    /// A sensor that measures distance, e.g. a time-of-flight or other ranging sensor,
+    /// expressed in millimeters (mm).
+    ///
+    /// [`u16::MAX`] marks "no reading", e.g. a timeout or an invalid range status.
+    #[sensor(id = 0x47, data = ValueType::UInt16, components = 1)]
+    DistanceU16(types::DistanceU16),
 
     /// Euler angles, in radians.
     #[sensor(id = 0xF0, data = ValueType::Float32, components = 3)]
@@ -206,23 +215,16 @@ impl SensorData {
     }
 }
 
-impl Encode for ValueType {
-    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-        Encode::encode(&(*self as u8), encoder)
+impl Serialize for ValueType {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (*self as u8).serialize(serializer)
     }
 }
 
-impl Decode for ValueType {
-    fn decode<D: Decoder>(decoder: &mut D) -> Result<Self, DecodeError> {
-        let value: u8 = Decode::decode(decoder)?;
-        ValueType::try_from(value).map_err(|()| DecodeError::Other("Unknown type variant"))
-    }
-}
-
-impl<'de> BorrowDecode<'de> for ValueType {
-    fn borrow_decode<D: BorrowDecoder<'de>>(decoder: &mut D) -> Result<Self, DecodeError> {
-        let value: u8 = Decode::decode(decoder)?;
-        ValueType::try_from(value).map_err(|()| DecodeError::Other("Unknown type variant"))
+impl<'de> Deserialize<'de> for ValueType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = u8::deserialize(deserializer)?;
+        ValueType::try_from(value).map_err(|()| serde::de::Error::custom("Unknown type variant"))
     }
 }
 
@@ -265,7 +267,7 @@ where
 }
 
 /// Marker type for data frames.
-pub trait DataFrame: Sized + Decode {
+pub trait DataFrame: Sized + DeserializeOwned {
     /// The protocol version used by this data frame.
     type ProtocolVersion: ProtocolVersion;
 
@@ -283,19 +285,6 @@ pub trait DataFrame: Sized + Decode {
     /// Gets the target Sensor ID for this frame.
     /// This takes care of handling metadata frames correctly, as they embed their target IDs.
     fn target(&self) -> SensorId;
-}
-
-impl<V, D> Decode for VersionedDataFrame<V, D>
-where
-    V: ProtocolVersion + ::bincode::Decode,
-    D: DataFrame,
-{
-    fn decode<__D: Decoder>(decoder: &mut __D) -> Result<Self, ::bincode::error::DecodeError> {
-        Ok(Self {
-            version: Decode::decode(decoder)?,
-            data: Decode::decode(decoder)?,
-        })
-    }
 }
 
 /// A component lookup error.
@@ -319,8 +308,7 @@ impl std::error::Error for ComponentLookupError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serializer::SERIALIZATION_CONFIG;
-    use types::AccelerometerI16;
+    use types::{AccelerometerI16, DistanceU16};
     use versions::{Version1, Version1DataFrame};
 
     #[test]
@@ -355,9 +343,9 @@ mod tests {
         let mut buffer = [0_u8; 1024];
 
         // Encode
-        let num_serialized =
-            bincode::encode_into_slice(versioned, &mut buffer, SERIALIZATION_CONFIG)
-                .expect("Failed to encode");
+        let num_serialized = postcard::to_slice(&versioned, &mut buffer)
+            .map(|bytes| bytes.len())
+            .expect("Failed to encode");
         assert_eq!(
             num_serialized,
             8 // time
@@ -371,8 +359,9 @@ mod tests {
         );
 
         // Decode
-        let (value, num_read) =
-            bincode::decode_from_slice(&buffer, SERIALIZATION_CONFIG).expect("Failed to decode");
+        let (value, num_read) = postcard::take_from_bytes(&buffer)
+            .map(|(value, rest)| (value, buffer.len() - rest.len()))
+            .expect("Failed to decode");
         let value: VersionedDataFrame<Version1, Version1DataFrame> = value;
         assert_eq!(num_read, 27);
         assert_eq!(value.version, Version1);
@@ -404,6 +393,24 @@ mod tests {
     }
 
     #[test]
+    fn test_distance_round_trip() {
+        let value: SensorData = DistanceU16::new(ScalarData::new(951)).into();
+        assert_eq!(value.num_components(), 1);
+
+        let mut buffer = [0_u8; 16];
+        let bytes = postcard::to_slice(&value, &mut buffer).expect("Failed to serialize");
+        assert_eq!(bytes, &[0x47, 0x03, 0xB7, 0x03]);
+
+        let deserialized: SensorData = postcard::from_bytes(bytes).expect("Failed to deserialize");
+        assert_eq!(deserialized, value);
+        assert_eq!(
+            SensorData::components(0x47, ValueType::UInt16),
+            Ok(1),
+            "lookup by wire tags"
+        );
+    }
+
+    #[test]
     fn test_serialize() {
         let value: SensorData = AccelerometerI16::new(Vector3Data { x: 1, y: -2, z: 3 }).into();
 
@@ -411,7 +418,8 @@ mod tests {
         let mut buffer = [0_u8; 1024];
 
         // Serialize the data
-        let num_serialized = bincode::encode_into_slice(value, &mut buffer, SERIALIZATION_CONFIG)
+        let num_serialized = postcard::to_slice(&value, &mut buffer)
+            .map(|bytes| bytes.len())
             .expect("Failed to serialize");
 
         // Ensure the serialized length is correct
@@ -422,7 +430,8 @@ mod tests {
         assert_eq!(&buffer[..2], &expected_type_code);
 
         // Deserialize the data
-        let result = bincode::decode_from_slice(&buffer, SERIALIZATION_CONFIG)
+        let result = postcard::take_from_bytes(&buffer)
+            .map(|(value, rest)| (value, buffer.len() - rest.len()))
             .expect("Failed to deserialize");
         let deserialized: SensorData = result.0;
         let count = result.1;

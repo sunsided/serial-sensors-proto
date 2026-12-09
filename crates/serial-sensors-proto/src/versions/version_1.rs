@@ -2,26 +2,29 @@
 
 use crate::versions::Version1;
 use crate::{DataFrame, SensorData, SensorId};
-use bincode::Encode;
+use serde::{Deserialize, Serialize};
 
 /// A sensor data frame.
-#[derive(Encode, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[allow(clippy::module_name_repetitions)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Version1DataFrame {
     /// A time in seconds since begin of a measurement, or since startup time.
     ///
     /// If unsupported, set to [`u32::MAX`].
+    #[serde(with = "crate::wire")]
     pub system_secs: u32,
 
     /// The sub-second milliseconds.
     ///
     /// If unsupported, set to [`u16::MAX`].
+    #[serde(with = "crate::wire")]
     pub system_millis: u16,
 
     /// The sub-millisecond nanoseconds.
     ///
     /// If unsupported, set to [`u16::MAX`].
+    #[serde(with = "crate::wire")]
     pub system_nanos: u16,
 
     /// A sequence identifier, monotonically increasing.
@@ -30,6 +33,7 @@ pub struct Version1DataFrame {
     /// on every transmitted package, across all sensor.
     ///
     /// If unsupported, set to [`u32::MAX`].
+    #[serde(with = "crate::wire")]
     pub global_sequence: u32,
 
     /// A sensor sequence identifier, monotonically increasing.
@@ -38,6 +42,7 @@ pub struct Version1DataFrame {
     /// sensor, not when it was actually transmitted.
     ///
     /// If unsupported, set to [`u32::MAX`].
+    #[serde(with = "crate::wire")]
     pub sensor_sequence: u32,
 
     /// A device-specific tag for a specific sensor.
@@ -45,6 +50,7 @@ pub struct Version1DataFrame {
     /// This value should be identical across all readings from the same sensor. This
     /// is to ensure that multiple sensors of the same type, e.g. multiple accelerometers,
     /// can be told apart on the host side.
+    #[serde(with = "crate::wire")]
     pub sensor_tag: u16,
 
     /// The sensor reading.
@@ -112,21 +118,5 @@ impl Version1DataFrame {
             sensor_tag,
             value,
         }
-    }
-}
-
-impl ::bincode::Decode for Version1DataFrame {
-    fn decode<__D: bincode::de::Decoder>(
-        decoder: &mut __D,
-    ) -> Result<Self, bincode::error::DecodeError> {
-        Ok(Self {
-            system_secs: bincode::Decode::decode(decoder)?,
-            system_millis: bincode::Decode::decode(decoder)?,
-            system_nanos: bincode::Decode::decode(decoder)?,
-            global_sequence: bincode::Decode::decode(decoder)?,
-            sensor_sequence: bincode::Decode::decode(decoder)?,
-            sensor_tag: bincode::Decode::decode(decoder)?,
-            value: bincode::Decode::decode(decoder)?,
-        })
     }
 }
