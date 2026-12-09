@@ -3,8 +3,9 @@
 All notable changes to this project will be documented in this file.
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-09
 
+[0.5.0]: https://github.com/sunsided/serial-sensors-proto/releases/tag/v0.5.0
 [#12]: https://github.com/sunsided/serial-sensors-proto/issues/12
 
 ### Added
