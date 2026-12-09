@@ -13,8 +13,8 @@
 The approach is twofold:
 
 - The protocol is a little bit extensible in sensor and data types and supports 1-, 3- and 4-dimensional readings.
-- Data packets are serialized using [bincode](https://crates.io/crates/bincode) first, then byte-stuffed
-  using [corncobs](https://crates.io/crates/corncobs) (i.e. using Consistent Overhead Byte Stuffing, COBS).
+- Data packets are serialized using [postcard](https://crates.io/crates/postcard) first, with all numbers
+  as fixed-width little-endian fields, then byte-stuffed using [corncobs](https://crates.io/crates/corncobs) (i.e. using Consistent Overhead Byte Stuffing, COBS).
 
 On the receiving end, the entire process runs in reverse.
 
@@ -75,7 +75,7 @@ fn example() {
 
 [safety-link]: https://github.com/rust-secure-code/safety-dance/
 
-[msrv-image]: https://img.shields.io/badge/rustc-1.71+-blue.svg
+[msrv-image]: https://img.shields.io/badge/rustc-1.88+-blue.svg
 
 [license-eupl-image]: https://img.shields.io/badge/license-EUPL_1.2-blue.svg
 

@@ -1,20 +1,37 @@
-use bincode::{Decode, Encode};
+use serde::{Deserialize, Serialize};
 use uniform_array_derive::UniformArray;
 
 /// A three-dimensional vector.
 #[derive(
-    Encode, Decode, UniformArray, Default, Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash,
+    Serialize,
+    Deserialize,
+    UniformArray,
+    Default,
+    Debug,
+    Copy,
+    Clone,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
 )]
 #[allow(clippy::module_name_repetitions)]
+// Plain data without invariants; the `unsafe` methods only reinterpret it as a slice.
+#[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(test, ensure_uniform_type::ensure_uniform_type)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[serde(bound = "T: crate::FixedLe")]
 #[repr(C)]
 pub struct Vector3Data<T> {
     /// First vector component.
+    #[serde(with = "crate::wire")]
     pub x: T,
     /// Second vector component.
+    #[serde(with = "crate::wire")]
     pub y: T,
     /// Third vector component.
+    #[serde(with = "crate::wire")]
     pub z: T,
 }
 
@@ -86,7 +103,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::serializer::SERIALIZATION_CONFIG;
 
     #[test]
     #[allow(clippy::expect_used)]
@@ -97,9 +113,9 @@ mod tests {
         let mut buffer = [0_u8; 1024];
 
         // Serialize the data
-        let num_serialized =
-            bincode::encode_into_slice(accel_data, &mut buffer, SERIALIZATION_CONFIG)
-                .expect("Failed to serialize");
+        let num_serialized = postcard::to_slice(&accel_data, &mut buffer)
+            .map(|bytes| bytes.len())
+            .expect("Failed to serialize");
 
         // Ensure the serialized length is correct
         assert_eq!(num_serialized, 6);
@@ -116,7 +132,8 @@ mod tests {
         assert_eq!(&buffer[..num_serialized], &expected_bytes);
 
         // Deserialize the data
-        let result = bincode::decode_from_slice(&buffer, SERIALIZATION_CONFIG)
+        let result = postcard::take_from_bytes(&buffer)
+            .map(|(value, rest)| (value, buffer.len() - rest.len()))
             .expect("Failed to deserialize");
         let deserialized: Vector3Data<i16> = result.0;
         let count = result.1;

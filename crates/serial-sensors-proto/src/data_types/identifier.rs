@@ -1,13 +1,11 @@
 use crate::{SensorId, ValueType};
-use bincode::de::{BorrowDecoder, Decoder};
-use bincode::enc::Encoder;
-use bincode::error::{DecodeError, EncodeError};
-use bincode::{BorrowDecode, Decode, Encode};
 use core::ops::{Deref, DerefMut};
 use core::str::Utf8Error;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Identification data as UTF-8 bytes.
-#[derive(Encode, Decode, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[allow(clippy::module_name_repetitions)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(C)]
@@ -17,6 +15,7 @@ pub struct Identifier<const N: usize> {
     /// The type of identifier.
     pub code: IdentifierCode,
     /// The value (UTF-8).
+    #[serde(with = "crate::wire::bytes")]
     pub value: [u8; N],
 }
 
@@ -36,28 +35,21 @@ pub enum IdentifierCode {
     Revision = 0x03,
 }
 
-impl Encode for IdentifierCode {
-    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-        Encode::encode(&(*self as u8), encoder)
+impl Serialize for IdentifierCode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (*self as u8).serialize(serializer)
     }
 }
 
-impl Decode for IdentifierCode {
-    fn decode<D: Decoder>(decoder: &mut D) -> Result<Self, DecodeError> {
-        let value: u8 = Decode::decode(decoder)?;
-        match value {
+impl<'de> Deserialize<'de> for IdentifierCode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
             0x00 => Ok(IdentifierCode::Generic),
             0x01 => Ok(IdentifierCode::Maker),
             0x02 => Ok(IdentifierCode::Product),
             0x03 => Ok(IdentifierCode::Revision),
-            _ => Err(DecodeError::Other("Unknown identifier code")),
+            _ => Err(D::Error::custom("Unknown identifier code")),
         }
-    }
-}
-
-impl<'a> BorrowDecode<'a> for IdentifierCode {
-    fn borrow_decode<D: BorrowDecoder<'a>>(decoder: &mut D) -> Result<Self, DecodeError> {
-        IdentifierCode::decode(decoder)
     }
 }
 
@@ -118,7 +110,6 @@ impl<const N: usize> DerefMut for Identifier<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::serializer::SERIALIZATION_CONFIG;
 
     #[test]
     #[allow(clippy::expect_used)]
@@ -130,15 +121,16 @@ mod tests {
         let mut buffer = [0_u8; 1024];
 
         // Serialize the data
-        let num_serialized =
-            bincode::encode_into_slice(input_data.clone(), &mut buffer, SERIALIZATION_CONFIG)
-                .expect("Failed to serialize");
+        let num_serialized = postcard::to_slice(&input_data.clone(), &mut buffer)
+            .map(|bytes| bytes.len())
+            .expect("Failed to serialize");
 
         // Ensure the serialized length is correct
         assert_eq!(num_serialized, 69);
 
         // Deserialize the data
-        let result = bincode::decode_from_slice(&buffer, SERIALIZATION_CONFIG)
+        let result = postcard::take_from_bytes(&buffer)
+            .map(|(value, rest)| (value, buffer.len() - rest.len()))
             .expect("Failed to deserialize");
         let deserialized: Identifier<64> = result.0;
         let count = result.1;

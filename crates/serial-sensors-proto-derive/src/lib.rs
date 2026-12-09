@@ -41,8 +41,8 @@ pub fn derive_serial_sensors(input: TokenStream) -> TokenStream {
     let mut field_match_arms = Vec::new();
     let mut num_components_match_arms = Vec::new();
     let mut from_impls = Vec::new();
-    let mut encode_match_arms = Vec::new();
-    let mut decode_match_arms = Vec::new();
+    let mut serialize_match_arms = Vec::new();
+    let mut deserialize_match_arms = Vec::new();
     let mut components_lookup_match_arms = Vec::new();
     let mut sensor_ids_variants = Vec::new();
 
@@ -105,15 +105,15 @@ pub fn derive_serial_sensors(input: TokenStream) -> TokenStream {
                 #name::#variant_name(_) => #num_components,
             });
 
-            encode_match_arms.push(quote! {
-                #name::#variant_name(value) => ::bincode::Encode::encode(&value, encoder)?,
+            serialize_match_arms.push(quote! {
+                #name::#variant_name(value) => tuple.serialize_element(value)?,
             });
 
-            decode_match_arms.push(quote! {
-                (#sensor_type, #field_type) => {
-                    let value: #variant_field_type = ::bincode::Decode::decode(decoder)?;
-                    Ok(#name :: #variant_name ( value ))
-                }
+            deserialize_match_arms.push(quote! {
+                (#sensor_type, #field_type) => seq
+                    .next_element::<#variant_field_type>()?
+                    .map(#name :: #variant_name)
+                    .ok_or_else(|| ::serde::de::Error::invalid_length(2, &self)),
             });
 
             components_lookup_match_arms.push(quote! {
@@ -197,33 +197,55 @@ pub fn derive_serial_sensors(input: TokenStream) -> TokenStream {
 
             #( #from_impls )*
 
-            impl ::bincode::Encode for #name {
-                fn encode<__E: ::bincode::enc::Encoder>(
+            impl ::serde::Serialize for #name {
+                fn serialize<__S: ::serde::Serializer>(
                     &self,
-                    encoder: &mut __E,
-                ) -> core::result::Result<(), ::bincode::error::EncodeError> {
-                    use crate::RuntimeTypeInformation;
-                    bincode::Encode::encode(&self.sensor_type_id(), encoder)?;
-                    bincode::Encode::encode(&(self.value_type() as u8), encoder)?;
+                    serializer: __S,
+                ) -> core::result::Result<__S::Ok, __S::Error> {
+                    use ::serde::ser::SerializeTuple;
                     // don't encode the component count; sensor ID and type are enough
+                    let mut tuple = serializer.serialize_tuple(3)?;
+                    tuple.serialize_element(&self.sensor_type_id())?;
+                    tuple.serialize_element(&self.value_type())?;
                     match self {
-                        #( #encode_match_arms )*
+                        #( #serialize_match_arms )*
                     }
-                    Ok(())
+                    tuple.end()
                 }
             }
 
-            impl ::bincode::Decode for #name {
-                fn decode<__D: bincode::de::Decoder>(
-                    decoder: &mut __D,
-                ) -> Result<Self, ::bincode::error::DecodeError> {
-                    let type_id: u8 = bincode::Decode::decode(decoder)?;
-                    let value_type: u8 = bincode::Decode::decode(decoder)?;
-                    let value_type = crate::ValueType::try_from(value_type).map_err(|_| ::bincode::error::DecodeError::Other("An unknown combination of type ID and value type was detected"))?;
-                    match (type_id, value_type) {
-                        #( #decode_match_arms )*,
-                        _ => Err(::bincode::error::DecodeError::Other("An unknown combination of type ID and value type was detected"))
+            impl<'de> ::serde::Deserialize<'de> for #name {
+                fn deserialize<__D: ::serde::Deserializer<'de>>(
+                    deserializer: __D,
+                ) -> core::result::Result<Self, __D::Error> {
+                    /// Reads the sensor type ID and value type, then the matching reading.
+                    struct __Visitor;
+
+                    impl<'de> ::serde::de::Visitor<'de> for __Visitor {
+                        type Value = #name;
+
+                        fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                            formatter.write_str("a sensor type ID, a value type and a reading")
+                        }
+
+                        fn visit_seq<__A: ::serde::de::SeqAccess<'de>>(
+                            self,
+                            mut seq: __A,
+                        ) -> core::result::Result<#name, __A::Error> {
+                            let type_id: u8 = seq
+                                .next_element()?
+                                .ok_or_else(|| ::serde::de::Error::invalid_length(0, &self))?;
+                            let value_type: crate::ValueType = seq
+                                .next_element()?
+                                .ok_or_else(|| ::serde::de::Error::invalid_length(1, &self))?;
+                            match (type_id, value_type) {
+                                #( #deserialize_match_arms )*
+                                _ => Err(::serde::de::Error::custom("An unknown combination of type ID and value type was detected")),
+                            }
+                        }
                     }
+
+                    deserializer.deserialize_tuple(3, __Visitor)
                 }
             }
         }

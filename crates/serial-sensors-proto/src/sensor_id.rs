@@ -1,11 +1,15 @@
 use crate::versions::Version1DataFrame;
 use crate::{ComponentLookupError, SensorData, ValueType};
-use bincode::{Decode, Encode};
+use serde::{Deserialize, Serialize};
 
 /// Identifies a sensor. See also [`SensorIds`](crate::SensorIds).
-#[derive(Encode, Decode, Default, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Serialize, Deserialize, Default, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct SensorId(pub(crate) u16, pub(crate) u8, pub(crate) ValueType);
+pub struct SensorId(
+    #[serde(with = "crate::wire")] pub(crate) u16,
+    pub(crate) u8,
+    pub(crate) ValueType,
+);
 
 impl SensorId {
     /// A generic identifier, e.g. for describing a carrier board.
