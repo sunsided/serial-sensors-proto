@@ -15,7 +15,7 @@ readme = "../../README.md"
 syn = "2.0.68"
 quote = "1.0"
 proc-macro2 = "1.0"
-darling = "0.23.0"
+darling = "0.24.1"
 
 [lib]
 proc-macro = true
